@@ -1,6 +1,4 @@
-// components/student-detail.tsx
-
-import { Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useStudents } from "../context/students-context";
 import { Student } from "../data/students";
 import { api } from "../services/api";
@@ -11,22 +9,17 @@ interface StudentDetailProps {
 }
 
 export default function StudentDetail({ student }: StudentDetailProps) {
-    // Week 5: dispatch is available from the global context
     const { dispatch } = useStudents();
 
     const removeStudent = async () => {
         try {
             await api.delete(`/students/${student.id}`);
-            // Only remove from context after the server confirms
             dispatch({ type: "REMOVE_STUDENT", payload: student.id });
         } catch {
             showAlert("Error", "Could not remove student. Is the server running?");
         }
     };
 
-    // Ask for confirmation, then remove the student from the global list.
-    // Alert.alert does nothing in the web browser, so on web we use the
-    // browser's own confirm dialog instead.
     const handleRemove = () => {
         const message = `Remove ${student.name} from the directory?`;
 
@@ -43,20 +36,35 @@ export default function StudentDetail({ student }: StudentDetailProps) {
         ]);
     };
 
+    // != null checks both null (from server) and undefined
+    const hasCoordinates = student.latitude != null && student.longitude != null;
+
+    const openMaps = async () => {
+        if (!hasCoordinates) return;
+
+        const url = `https://www.google.com/maps/search/?api=1&query=${student.latitude},${student.longitude}`;
+
+        try {
+            await Linking.openURL(url);
+        } catch {
+            showAlert("Error", "Could not open Maps.");
+        }
+    };
+
     return (
         <View style={styles.card}>
-            {/* Header row: name + department */}
             <Text style={styles.name}>{student.name}</Text>
             <Text style={styles.department}>{student.department}</Text>
+            {student.location ? (
+                <Text style={styles.location}>📍 {student.location}</Text>
+            ) : null}
             <Text style={styles.idBadge}>ID: {student.studentId}</Text>
 
             <View style={styles.divider} />
 
-            {/* Bio */}
             <Text style={styles.sectionLabel}>About</Text>
             <Text style={styles.bio}>{student.bio}</Text>
 
-            {/* Skills */}
             <Text style={styles.sectionLabel}>Skills</Text>
             <View style={styles.skillsRow}>
                 {student.skills.map((skill, index) => (
@@ -66,7 +74,12 @@ export default function StudentDetail({ student }: StudentDetailProps) {
                 ))}
             </View>
 
-            {/* Week 5: remove this student from the directory */}
+            {hasCoordinates && (
+                <Pressable style={styles.mapButton} onPress={openMaps}>
+                    <Text style={styles.mapButtonText}>Open in Maps</Text>
+                </Pressable>
+            )}
+
             <Pressable style={styles.removeButton} onPress={handleRemove}>
                 <Text style={styles.removeText}>Remove from Directory</Text>
             </Pressable>
@@ -96,6 +109,11 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: "#0D9488",
         marginBottom: 6,
+    },
+    location: {
+        fontSize: 13,
+        color: "#64748B",
+        marginBottom: 8,
     },
     idBadge: {
         fontSize: 11,
@@ -144,6 +162,18 @@ const styles = StyleSheet.create({
         fontSize: 12,
         color: "#1D4ED8",
         fontWeight: "500",
+    },
+    mapButton: {
+        marginTop: 16,
+        backgroundColor: "#0D9488",
+        paddingVertical: 10,
+        alignItems: "center",
+        borderRadius: 8,
+    },
+    mapButtonText: {
+        color: "#FFFFFF",
+        fontSize: 13,
+        fontWeight: "600",
     },
     removeButton: {
         marginTop: 16,

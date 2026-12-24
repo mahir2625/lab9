@@ -1,16 +1,21 @@
-// components/add-student-form.tsx
-
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text } from "react-native";
+import {
+    ActivityIndicator,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Text,
+    View,
+} from "react-native";
 import { useStudents } from "../context/students-context";
 import { api } from "../services/api";
 import { showAlert } from "../services/alert";
 import { Student } from "../data/students";
 import FormField from "./form-field";
+import PhotoCapture from "./photo-capture";
+import LocationField from "./location-field";
 
-// Shape of the form's own state — note skillsText is a single
-// string here; it gets split into an array only on submit.
 interface FormData {
     name: string;
     studentId: string;
@@ -26,19 +31,17 @@ interface FormErrors {
     bio?: string;
 }
 
-// Validation logic — pure function, easy to test and reason about
 function validateForm(data: FormData): FormErrors {
     const newErrors: FormErrors = {};
 
-    // Required field checks
     if (data.name.trim().length === 0) {
         newErrors.name = "Name is required.";
     } else if (data.name.trim().length < 3) {
         newErrors.name = "Name must be at least 3 characters.";
     }
 
-    // Student ID format: NN-NNNNN-N (e.g. 22-12345-1)
     const idPattern = /^\d{2}-\d{5}-\d$/;
+
     if (data.studentId.trim().length === 0) {
         newErrors.studentId = "Student ID is required.";
     } else if (!idPattern.test(data.studentId.trim())) {
@@ -55,16 +58,16 @@ function validateForm(data: FormData): FormErrors {
         newErrors.bio = "Bio must be at least 10 characters.";
     }
 
-    // Skills field is optional — no validation rule
-
     return newErrors;
 }
 
 export default function AddStudentForm() {
-    // Week 5: the form dispatches to the global context directly
     const { dispatch } = useStudents();
 
-    // Combined state — all 5 text fields live together
+    const params = useLocalSearchParams<{
+        scannedId?: string;
+    }>();
+
     const [formData, setFormData] = useState<FormData>({
         name: "",
         studentId: "",
@@ -73,47 +76,68 @@ export default function AddStudentForm() {
         skillsText: "",
     });
 
-    // Separate state — unrelated to form field values
     const [errors, setErrors] = useState<FormErrors>({});
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Tracks which fields have been touched (blurred) by the user
+    const [photo, setPhoto] = useState<string | null>(null);
+    const [location, setLocation] = useState<{
+        label: string;
+        latitude: number;
+        longitude: number;
+    } | null>(null);
+
     const [touched, setTouched] = useState<Record<string, boolean>>({});
-
-    // Tracks whether the user has attempted to submit the form
     const [submitAttempted, setSubmitAttempted] = useState(false);
-
-    // Boolean flag used purely to trigger the submit effect below
     const [submitTrigger, setSubmitTrigger] = useState(false);
 
-    // Generic field updater — one function handles all 5 fields
+    // Receive scanned Student ID
+    useEffect(() => {
+        if (params.scannedId) {
+            updateField("studentId", params.scannedId);
+
+            setTouched((prev) => ({
+                ...prev,
+                studentId: true,
+            }));
+
+            router.setParams({
+                scannedId: undefined,
+            });
+        }
+    }, [params.scannedId]);
+
     const updateField = (field: keyof FormData, value: string) => {
-        setFormData((prev) => ({ ...prev, [field]: value }));
+        setFormData((prev) => ({
+            ...prev,
+            [field]: value,
+        }));
     };
 
     const markTouched = (field: keyof FormData) => {
-        setTouched((prev) => ({ ...prev, [field]: true }));
+        setTouched((prev) => ({
+            ...prev,
+            [field]: true,
+        }));
     };
 
-    // A field's error is only visible if the user has touched that
-    // field, OR has attempted to submit the form.
     const getFieldError = (field: keyof FormErrors) => {
         return touched[field] || submitAttempted ? errors[field] : undefined;
     };
 
-    // Re-validate automatically whenever any field changes.
-    // The dependency array [formData] means: run this effect
-    // again whenever formData is a new object (i.e. on every keystroke).
     useEffect(() => {
-        const newErrors = validateForm(formData);
-        setErrors(newErrors);
+        setErrors(validateForm(formData));
     }, [formData]);
 
-    // Derived value — not state, computed fresh every render
-    const isFormValid = Object.keys(errors).length === 0 && formData.name.length > 0 && formData.studentId.length > 0;
+    const isFormValid =
+        Object.keys(errors).length === 0 &&
+        formData.name.trim().length > 0 &&
+        formData.studentId.trim().length > 0;
+
+    const handleScanID = () => {
+        router.push("/scan-id");
+    };
 
     const handleSubmitPress = () => {
-        // Mark every field touched so any remaining errors show
         setTouched((prev) => ({
             ...prev,
             name: true,
@@ -121,57 +145,84 @@ export default function AddStudentForm() {
             department: true,
             bio: true,
         }));
+
         setSubmitAttempted(true);
 
-        if (isFormValid) {
+        const validationErrors = validateForm(formData);
+        setErrors(validationErrors);
+
+        if (Object.keys(validationErrors).length === 0) {
             setIsSubmitting(true);
             setSubmitTrigger(true);
         }
     };
 
-    // Submit effect
-    // POSTs the new student to the server, then dispatches the
-    // student the server sends back (it has the server-assigned id).
     useEffect(() => {
         if (!submitTrigger) return;
 
-        let cancelled = false; // set by the cleanup if the screen unmounts
+        let cancelled = false;
 
         api.post<Student>("/students", {
             name: formData.name.trim(),
             studentId: formData.studentId.trim(),
             department: formData.department.trim(),
             bio: formData.bio.trim(),
+
             skills: formData.skillsText
                 .split(",")
                 .map((s) => s.trim())
                 .filter((s) => s.length > 0),
+
+            avatarUrl: photo ?? undefined,
+
+            // FIX: location is sent as a string, coordinates separately
+            location: location?.label,
+            latitude: location?.latitude,
+            longitude: location?.longitude,
         })
             .then(({ data }) => {
                 if (cancelled) return;
-                // data is the student the server created, including its id
-                dispatch({ type: "ADD_STUDENT", payload: data });
+
+                dispatch({
+                    type: "ADD_STUDENT",
+                    payload: data,
+                });
+
                 router.back();
             })
             .catch(() => {
-                if (!cancelled) showAlert("Error", "Could not save student. Is the server running?");
+                if (!cancelled) {
+                    showAlert(
+                        "Error",
+                        "Could not save student. Is the server running?"
+                    );
+                }
             })
             .finally(() => {
                 if (cancelled) return;
+
                 setIsSubmitting(false);
                 setSubmitTrigger(false);
             });
 
-        // Cleanup: ignore the response if the user navigates away first
         return () => {
             cancelled = true;
         };
     }, [submitTrigger]);
 
     return (
-        <ScrollView style={styles.container}>
+        <ScrollView
+            style={styles.container}
+            keyboardShouldPersistTaps="handled"
+        >
             <Text style={styles.heading}>Join the Directory</Text>
-            <Text style={styles.subheading}>Fill in your details below to add yourself to StudentDirectory.</Text>
+
+            <Text style={styles.subheading}>
+                Fill in your details below to add yourself to StudentDirectory.
+            </Text>
+
+            {/* Feature 1: Photo Capture */}
+            <PhotoCapture value={photo} onChange={setPhoto} />
 
             <FormField
                 label="Full Name"
@@ -182,15 +233,30 @@ export default function AddStudentForm() {
                 error={getFieldError("name")}
             />
 
-            <FormField
-                label="Student ID"
-                value={formData.studentId}
-                onChangeText={(text) => updateField("studentId", text)}
-                onBlur={() => markTouched("studentId")}
-                placeholder="e.g. 22-12345-1"
-                autoCapitalize="none"
-                error={getFieldError("studentId")}
-            />
+            {/* Feature 2: Scan Student ID */}
+            <Text style={styles.label}>Student ID</Text>
+
+            <View style={styles.studentIdContainer}>
+                <View style={styles.studentIdInput}>
+                    <FormField
+                        label=""
+                        value={formData.studentId}
+                        onChangeText={(text) => updateField("studentId", text)}
+                        onBlur={() => markTouched("studentId")}
+                        placeholder="e.g. 22-12345-1"
+                        autoCapitalize="none"
+                        error={getFieldError("studentId")}
+                    />
+                </View>
+
+                <Pressable
+                    style={styles.scanButton}
+                    onPress={handleScanID}
+                    disabled={isSubmitting}
+                >
+                    <Text style={styles.scanButtonText}>Scan ID</Text>
+                </Pressable>
+            </View>
 
             <FormField
                 label="Department"
@@ -200,6 +266,9 @@ export default function AddStudentForm() {
                 placeholder="e.g. Computer Science"
                 error={getFieldError("department")}
             />
+
+            {/* Feature 3: Location */}
+            <LocationField value={location} onChange={setLocation} />
 
             <FormField
                 label="Bio"
@@ -220,17 +289,65 @@ export default function AddStudentForm() {
                 autoCapitalize="none"
             />
 
-            <Pressable style={[styles.button, !isFormValid && styles.buttonDisabled]} onPress={handleSubmitPress} disabled={!isFormValid || isSubmitting}>
-                {isSubmitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Join Directory</Text>}
+            <Pressable
+                style={[styles.button, !isFormValid && styles.buttonDisabled]}
+                onPress={handleSubmitPress}
+                disabled={!isFormValid || isSubmitting}
+            >
+                {isSubmitting ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                    <Text style={styles.buttonText}>Join Directory</Text>
+                )}
             </Pressable>
         </ScrollView>
     );
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: "#FFFFFF", padding: 20 },
-    heading: { fontSize: 20, fontWeight: "800", color: "#0D1F4E", marginBottom: 4 },
-    subheading: { fontSize: 13, color: "#64748B", marginBottom: 24, lineHeight: 19 },
+    container: {
+        flex: 1,
+        backgroundColor: "#FFFFFF",
+        padding: 20,
+    },
+    heading: {
+        fontSize: 20,
+        fontWeight: "800",
+        color: "#0D1F4E",
+        marginBottom: 4,
+    },
+    subheading: {
+        fontSize: 13,
+        color: "#64748B",
+        marginBottom: 24,
+        lineHeight: 19,
+    },
+    label: {
+        fontSize: 14,
+        fontWeight: "600",
+        color: "#334155",
+        marginBottom: 8,
+    },
+    studentIdContainer: {
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 8,
+    },
+    studentIdInput: {
+        flex: 1,
+    },
+    scanButton: {
+        backgroundColor: "#2563EB",
+        borderRadius: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 13,
+        marginTop: 0,
+    },
+    scanButtonText: {
+        color: "#FFFFFF",
+        fontSize: 13,
+        fontWeight: "700",
+    },
     button: {
         backgroundColor: "#0D9488",
         borderRadius: 12,

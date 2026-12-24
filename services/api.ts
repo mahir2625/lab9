@@ -8,7 +8,7 @@ import axios from "axios";
 const BASE_URL = "http://localhost:3000";
 
 export const api = axios.create({
-    baseURL: BASE_URL,
+    baseURL: "http://192.168.0.220:3000",
     timeout: 8000, // fail after 8 seconds
     headers: {
         "Content-Type": "application/json",
